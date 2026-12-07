@@ -21,7 +21,7 @@ This is an update of FactorialSurvey from 0.3.0 (published on CRAN on
 - local: Ubuntu 24.04, R 4.3.3
 - GitHub Actions: ubuntu-latest (devel, release, oldrel-1), macos-latest
   (release), windows-latest (release)
-- win-builder: R-devel
+- win-builder: R-devel (2026-11-17 r90926 ucrt), Status: OK
 
 ## R CMD check results
 
