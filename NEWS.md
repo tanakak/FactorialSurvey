@@ -1,4 +1,4 @@
-# FactorialSurvey (development version)
+# FactorialSurvey 0.4.0
 
 Everything written for 0.3.0 still runs unchanged: this version only adds
 arguments, functions and methods.

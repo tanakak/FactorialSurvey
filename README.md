@@ -1,6 +1,7 @@
 # FactorialSurvey
 
 <!-- badges: start -->
+[![CRAN status](https://www.r-pkg.org/badges/version/FactorialSurvey)](https://CRAN.R-project.org/package=FactorialSurvey)
 [![R-CMD-check](https://github.com/tanakak/FactorialSurvey/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/tanakak/FactorialSurvey/actions/workflows/R-CMD-check.yaml)
 [![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
 <!-- badges: end -->
@@ -12,15 +13,23 @@ experimentally varied, and asks for a rating -- typically on a bounded scale
 such as 0 to 10 -- or a yes/no answer. Because the attributes are randomised by design, their
 effects on the rating carry a causal interpretation. `FactorialSurvey` covers
 the stages of such a study in one place: building an efficient set of
-vignettes, checking how many respondents are needed, estimating a model suited
+vignettes, checking how many respondents are needed, bringing the responses back in, estimating a model suited
 to bounded ratings or yes/no answers with standard errors clustered by
-respondent, and translating the estimates into quantities that can be
+respondent (or a respondent random intercept), and translating the estimates into quantities that can be
 reported: marginal willingness to pay for each attribute and expected
 willingness to pay for complete policy scenarios.
 
 See `vignette("FactorialSurvey")` for a walk-through with real data.
 
 ## Installation
+
+Install the released version from CRAN:
+
+```r
+install.packages("FactorialSurvey")
+```
+
+or the development version from GitHub:
 
 ```r
 # install.packages("remotes")
