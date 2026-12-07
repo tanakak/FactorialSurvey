@@ -10,6 +10,8 @@ fs_logit(
   cluster = NULL,
   compute_me = TRUE,
   verbose = FALSE,
+  random = NULL,
+  price = NULL,
   ...
 )
 }
@@ -23,7 +25,9 @@ level is the "yes" outcome, as in \code{\link[stats:glm]{stats::glm()}}).}
 \item{cluster}{How to account for repeated responses from the same
 respondent, exactly as in \code{\link[=fs_betareg]{fs_betareg()}}: a one-sided formula such as
 \code{~ id}, a column name, a vector with one element per row, or \code{FALSE}.
-The default \code{NULL} treats responses as independent and warns.}
+The default \code{NULL} clusters by respondent when \code{data} comes from
+\code{\link[=fs_responses]{fs_responses()}}, \code{\link[=fs_assign]{fs_assign()}} or \code{\link[=fs_simulate_ratings]{fs_simulate_ratings()}}, and
+otherwise treats responses as independent and warns.}
 
 \item{compute_me}{A logical value. If \code{TRUE} (the default), average
 marginal effects on the probability scale are computed with the
@@ -32,20 +36,34 @@ marginal effects on the probability scale are computed with the
 \item{verbose}{A logical value. If \code{TRUE}, progress is reported through
 \code{\link[=message]{message()}}.}
 
+\item{random}{A one-sided formula such as \code{~ id} (or a column name) giving
+the respondent identifier, to add a normally distributed random
+intercept for each respondent, as described for \code{\link[=fs_betareg]{fs_betareg()}}. Requires
+the \pkg{lme4} package. Cannot be combined with \code{cluster}.}
+
+\item{price}{Optionally, the name of the price (cost) variable, stored with
+the fit for \code{\link[=fs_mwtp]{fs_mwtp()}}, \code{\link[=fs_ewtp]{fs_ewtp()}} and \code{\link[=predict]{predict()}}.}
+
 \item{...}{Further arguments passed to \code{\link[stats:glm]{stats::glm()}}, such as \code{weights} or
-\code{subset}.}
+\code{subset}, or to \code{\link[lme4:glmer]{lme4::glmer()}} when \code{random} is given (for example
+\code{nAGQ}, the number of quadrature points, 20 by default).}
 }
 \value{
 An object of class \code{fs_logit}, a list with components:
 \describe{
-\item{\code{model}}{The fitted \code{\link[stats:glm]{stats::glm()}} object.}
+\item{\code{model}}{The fitted \code{\link[stats:glm]{stats::glm()}} object, or the
+\code{\link[lme4:glmer]{lme4::glmer()}} object when \code{random} is given.}
 \item{\code{vcov}}{The covariance matrix used for inference: cluster-robust
 when \code{cluster} is given, otherwise model-based.}
 \item{\code{cluster}}{A list describing the clustering, or \code{NULL}.}
+\item{\code{random}}{With \code{random}, a list describing the random intercept,
+as for \code{\link[=fs_betareg]{fs_betareg()}}; such fits also carry \code{fixef} and
+\code{vcov_full}.}
 \item{\code{marginal_effects}}{The \code{margins} object, or \code{NULL}.}
 \item{\code{gof}}{A named list of fit measures: \code{logLik}, \code{logLik_null},
 \code{AIC}, \code{BIC}, \code{lr_stat}, \code{lr_df}, \code{lr_p_value},
 \code{pseudo_r2_mcfadden}, \code{percent_correct} and \code{nobs}.}
+\item{\code{price}}{The name of the price variable, or \code{NULL}.}
 \item{\code{call}}{The matched call.}
 }
 }
@@ -61,6 +79,15 @@ For a binary outcome McFadden's pseudo R-squared, \eqn{1 - \ell/\ell_0}, is
 well defined and is reported, together with the share of responses
 predicted correctly at a 0.5 threshold. Cluster-robust standard errors are
 computed as in \code{\link[=fs_betareg]{fs_betareg()}}.
+
+With \code{random}, the model is fitted by \code{\link[lme4:glmer]{lme4::glmer()}} with adaptive
+Gauss-Hermite quadrature. With only a few yes/no answers per respondent
+this estimates the spread of the random intercept more accurately than the
+Laplace approximation. Standard errors are model-based and include the
+uncertainty of that spread, obtained from the numerical Hessian of the
+likelihood when \pkg{numDeriv} is installed. Predictions, expected
+willingness to pay and marginal effects average over the random intercept;
+see the section on random intercepts in \code{\link[=fs_betareg]{fs_betareg()}}.
 }
 \examples{
 set.seed(42)
@@ -80,6 +107,10 @@ summary(fit)
 fs_mwtp(fit, price = "cost")
 }
 \references{
+Bates, D., Maechler, M., Bolker, B. and Walker, S. (2015). Fitting linear
+mixed-effects models using lme4. \emph{Journal of Statistical Software}, 67(1),
+1--48. \doi{10.18637/jss.v067.i01}
+
 Tanaka, K. (2025). A unified framework for estimating willingness to pay
 using factorial survey experiments. SSRN Working Paper.
 \doi{10.2139/ssrn.5238343}

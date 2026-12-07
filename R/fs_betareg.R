@@ -15,8 +15,10 @@
 #'   model the precision parameter as well as the mean, are supported.
 #' @param data A data frame containing the variables in `formula`.
 #' @param scale A numeric vector of length two giving the lower and upper
-#'   bound of the observed rating scale. The default `c(0, 10)` matches a
-#'   0 to 10 scale. Ignored when `transform` is `FALSE`.
+#'   bound of the observed rating scale, such as `c(0, 10)`. If `NULL` (the
+#'   default), the scale stored with responses from [fs_responses()] or
+#'   [fs_simulate_ratings()] is used, and otherwise `c(0, 10)`. Ignored when
+#'   `transform` is `FALSE`.
 #' @param transform A logical value. If `TRUE` (the default), the response is
 #'   rescaled from `scale` onto the open interval (0, 1). If `FALSE`, the
 #'   response is assumed to already lie strictly inside (0, 1).
@@ -25,27 +27,44 @@
 #'   such as `~ id`, as the name of a column of `data`, or as a vector with
 #'   one element per row of `data`. Standard errors, marginal effects and
 #'   everything computed from them -- including [fs_mwtp()] -- are then
-#'   cluster-robust. Use `FALSE` to treat every rating as independent. The
-#'   default `NULL` does the same but issues a warning, because in a factorial
-#'   survey independence is almost never true and ordinary standard errors
-#'   are then not valid.
+#'   cluster-robust. Use `FALSE` to treat every rating as independent. When
+#'   `cluster` is `NULL` (the default) and `data` comes from
+#'   [fs_responses()], [fs_assign()] or [fs_simulate_ratings()], which record
+#'   the respondent column, standard errors are clustered by respondent
+#'   automatically. For other data `NULL` treats ratings as independent and
+#'   issues a warning, because in a factorial survey independence is almost
+#'   never true and ordinary standard errors are then not valid.
 #' @param compute_me A logical value. If `TRUE` (the default), average
 #'   marginal effects are computed with the \pkg{margins} package when it is
 #'   installed.
 #' @param verbose A logical value. If `TRUE`, progress is reported through
 #'   [message()]. The default is `FALSE`; use `summary()` on the result to see
 #'   the fitted model.
+#' @param random A one-sided formula such as `~ id` (or a column name) giving
+#'   the respondent identifier, to add a normally distributed random
+#'   intercept for each respondent. See the section on random intercepts.
+#'   Requires the \pkg{glmmTMB} package. Cannot be combined with `cluster`.
+#' @param price Optionally, the name of the price (cost) variable. It is
+#'   stored with the fit so that [fs_mwtp()], [fs_ewtp()] and [predict()]
+#'   need not be told again.
 #' @param ... Further arguments passed to [betareg::betareg()], such as
-#'   `link` or `subset`.
+#'   `link` or `subset`, or to [glmmTMB::glmmTMB()] when `random` is given.
 #'
 #' @return An object of class `fs_betareg`, a list with components:
 #'   \describe{
-#'     \item{`model`}{The fitted [betareg::betareg()] object.}
+#'     \item{`model`}{The fitted [betareg::betareg()] object, or the
+#'       [glmmTMB::glmmTMB()] object when `random` is given.}
 #'     \item{`vcov`}{The covariance matrix of the estimates used for all
 #'       inference: cluster-robust when `cluster` is given, otherwise the
 #'       model-based matrix.}
 #'     \item{`cluster`}{A list describing the clustering (`name`,
 #'       `n_clusters`), or `NULL`.}
+#'     \item{`random`}{With `random`, a list describing the random intercept:
+#'       `name`, `sd` (its standard deviation on the logit scale),
+#'       `n_groups`, `phi` (the precision) and `method`; otherwise absent.
+#'       Such fits also carry `fixef`, the mean-equation coefficients, and
+#'       `vcov_full`, their covariance matrix extended by the log standard
+#'       deviation of the random intercept.}
 #'     \item{`marginal_effects`}{The `margins` object, or `NULL`.}
 #'     \item{`marginal_effects_rescaled`}{A data frame of average marginal
 #'       effects expressed on the original rating scale, or `NULL`.}
@@ -56,6 +75,7 @@
 #'     \item{`transform`}{Whether the response was rescaled.}
 #'     \item{`rescale_factor`}{The factor mapping effects on (0, 1) back to
 #'       the original scale, or `NA` when `transform` is `FALSE`.}
+#'     \item{`price`}{The name of the price variable, or `NULL`.}
 #'     \item{`call`}{The matched call.}
 #'   }
 #'
@@ -102,10 +122,38 @@
 #' or somewhat too large. Cluster-robust standard errors are valid in both
 #' cases, so use `cluster`.
 #'
+#' @section Random intercepts:
+#' Respondents differ in how they use a rating scale: some rate everything
+#' generously, others harshly. With `random = ~ id` the model gives each
+#' respondent their own intercept, drawn from a normal distribution whose
+#' standard deviation is estimated. This absorbs differences in the level of
+#' ratings; it does not describe differences in what respondents value, for
+#' which interactions with respondent characteristics and the `by` argument
+#' of [fs_mwtp()] are the tools.
+#'
+#' The model is fitted by [glmmTMB::glmmTMB()] with a beta family and logit
+#' link, using the Laplace approximation. Standard errors are model-based:
+#' the random intercept is what accounts for the correlation between one
+#' respondent's ratings.
+#'
+#' The coefficients describe a respondent whose random intercept is zero.
+#' Because the logistic function is not linear, averaging over respondents
+#' gives a different, flatter curve. [predict()], [fs_ewtp()] and the average
+#' marginal effects reported here therefore integrate over the random
+#' intercept (by Gauss-Hermite quadrature) and refer to the population of
+#' respondents. Marginal willingness to pay is a ratio of coefficients and is
+#' the same for every respondent, so [fs_mwtp()] needs no such adjustment.
+#'
 #' @references
 #' Ferrari, S. L. P. and Cribari-Neto, F. (2004). Beta regression for
 #' modelling rates and proportions. *Journal of Applied Statistics*, 31(7),
 #' 799--815. \doi{10.1080/0266476042000214501}
+#'
+#' Brooks, M. E., Kristensen, K., van Benthem, K. J., Magnusson, A.,
+#' Berg, C. W., Nielsen, A., Skaug, H. J., Maechler, M. and Bolker, B. M.
+#' (2017). glmmTMB balances speed and flexibility among packages for
+#' zero-inflated generalized linear mixed modeling. *The R Journal*, 9(2),
+#' 378--400. \doi{10.32614/RJ-2017-066}
 #'
 #' Smithson, M. and Verkuilen, J. (2006). A better lemon squeezer?
 #' Maximum-likelihood regression with beta-distributed dependent variables.
@@ -136,11 +184,13 @@
 #' summary(fit)
 fs_betareg <- function(formula,
                        data,
-                       scale = c(0, 10),
+                       scale = NULL,
                        transform = TRUE,
                        cluster = NULL,
                        compute_me = TRUE,
                        verbose = FALSE,
+                       random = NULL,
+                       price = NULL,
                        ...) {
 
   cl <- match.call()
@@ -158,6 +208,16 @@ fs_betareg <- function(formula,
   check_flag(transform)
   check_flag(compute_me)
   check_flag(verbose)
+  check_price_arg(price, data)
+
+  ## ---- Settings carried by the data ---------------------------------------
+  if (is.null(scale)) {
+    scale <- fs_attr(data, "scale")
+    if (is.null(scale)) scale <- c(0, 10)
+  }
+  re_var <- resolve_random(random, data)
+  cl_info <- resolve_cluster(cluster, data, random = !is.null(re_var))
+  data <- plain_data_frame(data)
 
   ## ---- Response ------------------------------------------------------------
   y_var <- all.vars(formula)[1L]
@@ -171,8 +231,6 @@ fs_betareg <- function(formula,
   if (anyNA(y)) {
     stop("The response variable contains missing values.", call. = FALSE)
   }
-
-  cl_info <- resolve_cluster(cluster, data)
 
   work <- data
   rescale_factor <- NA_real_
@@ -202,6 +260,50 @@ fs_betareg <- function(formula,
            "(0, 1); observed range is [", fmt(min(y)), ", ", fmt(max(y)),
            "].", call. = FALSE)
     }
+  }
+
+  ## ---- Random intercept: a separate path -----------------------------------
+  if (!is.null(re_var)) {
+    say(verbose, "Fitting the beta regression with a random intercept for ",
+        re_var, " ...")
+    fit <- fit_beta_random(formula, work, re_var, ...)
+    out <- list(
+      model                     = fit$model,
+      fixef                     = stats::setNames(
+        as.numeric(glmmTMB::fixef(fit$model)$cond),
+        names(glmmTMB::fixef(fit$model)$cond)),
+      vcov                      = fit$vcov,
+      vcov_full                 = fit$vcov_full,
+      cluster                   = NULL,
+      random                    = fit$random,
+      marginal_effects          = NULL,
+      marginal_effects_rescaled = NULL,
+      gof                       = random_gof(fit$model),
+      scale                     = if (transform) scale else c(0, 1),
+      transform                 = transform,
+      rescale_factor            = rescale_factor,
+      price                     = price,
+      call                      = cl
+    )
+    class(out) <- "fs_betareg"
+    if (compute_me) {
+      info <- model_info(out)
+      me <- tryCatch(ame_random(info, work, slope = 1),
+                     error = function(e) {
+                       warning("Marginal effects could not be computed: ",
+                               conditionMessage(e), call. = FALSE)
+                       NULL
+                     })
+      out$marginal_effects <- me
+      if (!is.null(me) && transform) {
+        resc <- me
+        for (col in c("AME", "SE", "lower", "upper")) {
+          resc[[col]] <- resc[[col]] * rescale_factor
+        }
+        out$marginal_effects_rescaled <- resc
+      }
+    }
+    return(out)
   }
 
   ## ---- Fit -----------------------------------------------------------------
@@ -273,6 +375,7 @@ fs_betareg <- function(formula,
     scale                     = if (transform) scale else c(0, 1),
     transform                 = transform,
     rescale_factor            = rescale_factor,
+    price                     = price,
     call                      = cl
   )
   class(out) <- "fs_betareg"
@@ -350,9 +453,13 @@ print.fs_betareg <- function(x, digits = 4, ...) {
   cat("Rating scale :", paste0("[", x$scale[1L], ", ", x$scale[2L], "]"),
       if (!x$transform) "(no transformation applied)" else "", "\n")
   cat("Observations :", x$gof$nobs, "\n")
-  cat(se_label(x$cluster), "\n\n", sep = "")
+  cat(se_label(x$cluster, x$random), "\n\n", sep = "")
   cat("Mean model coefficients:\n")
-  print(round(stats::coef(x$model, model = "mean"), digits))
+  print(round(model_info(x)$beta, digits))
+  if (!is.null(x$random)) {
+    cat("\nRandom intercept SD (logit scale):", fmt(x$random$sd, digits),
+        "\n")
+  }
   cat("\nUse summary() for standard errors, fit statistics and marginal",
       "effects.\n")
   invisible(x)
@@ -375,21 +482,26 @@ print.fs_betareg <- function(x, digits = 4, ...) {
 #' summary(fs_betareg(rating ~ x, data = d, cluster = ~ id,
 #'                compute_me = FALSE))
 summary.fs_betareg <- function(object, ...) {
-  ms <- summary(object$model)
-  if (!is.null(object$cluster)) {
-    se <- sqrt(diag(object$vcov))
-    for (part in names(ms$coefficients)) {
-      tab <- ms$coefficients[[part]]
-      s_part <- se[rownames(tab)]
-      tab[, 2L] <- s_part
-      tab[, 3L] <- tab[, 1L] / s_part
-      tab[, 4L] <- 2 * stats::pnorm(-abs(tab[, 3L]))
-      ms$coefficients[[part]] <- tab
+  if (!is.null(object$random)) {
+    ms <- list(coefficients = coef_table(object$fixef, object$vcov))
+  } else {
+    ms <- summary(object$model)
+    if (!is.null(object$cluster)) {
+      se <- sqrt(diag(object$vcov))
+      for (part in names(ms$coefficients)) {
+        tab <- ms$coefficients[[part]]
+        s_part <- se[rownames(tab)]
+        tab[, 2L] <- s_part
+        tab[, 3L] <- tab[, 1L] / s_part
+        tab[, 4L] <- 2 * stats::pnorm(-abs(tab[, 3L]))
+        ms$coefficients[[part]] <- tab
+      }
     }
   }
   out <- list(
     model_summary             = ms,
     cluster                   = object$cluster,
+    random                    = random_summary(object),
     gof                       = object$gof,
     marginal_effects          = object$marginal_effects,
     marginal_effects_rescaled = object$marginal_effects_rescaled,
@@ -419,23 +531,38 @@ summary.fs_betareg <- function(object, ...) {
 print.summary.fs_betareg <- function(x, digits = 4, ...) {
   cat("Factorial survey beta regression\n")
   cat("Call: ", deparse(x$call), "\n", sep = "")
-  cat(se_label(x$cluster), "\n\n", sep = "")
-  print(x$model_summary)
+  cat(se_label(x$cluster, x$random), "\n\n", sep = "")
+  if (!is.null(x$random)) {
+    cat("Mean model coefficients (logit link):\n")
+    stats::printCoefmat(x$model_summary$coefficients, digits = digits)
+    print_random(x$random, digits)
+    cat("  Precision (phi)            :", fmt(x$random$phi, digits), "\n")
+  } else {
+    print(x$model_summary)
+  }
 
   g <- x$gof
   cat("\nFit statistics\n")
   cat("  Log-likelihood            :", fmt(g$logLik, digits), "\n")
-  cat("  Log-likelihood (intercept):", fmt(g$logLik_null, digits), "\n")
+  if (is.null(x$random)) {
+    cat("  Log-likelihood (intercept):", fmt(g$logLik_null, digits), "\n")
+  }
   cat("  AIC                       :", fmt(g$AIC, digits), "\n")
   cat("  BIC                       :", fmt(g$BIC, digits), "\n")
-  cat("  LR test vs intercept      :", fmt(g$lr_stat, digits),
-      "on", g$lr_df, "df, p =", format.pval(g$lr_p_value, digits = 3), "\n")
-  cat("  Pseudo R2 (Cox-Snell)     :", fmt(g$pseudo_r2_cox_snell, digits), "\n")
-  cat("  Pseudo R2 (betareg)       :", fmt(g$pseudo_r2_betareg, digits), "\n")
+  if (is.null(x$random)) {
+    cat("  LR test vs intercept      :", fmt(g$lr_stat, digits),
+        "on", g$lr_df, "df, p =", format.pval(g$lr_p_value, digits = 3),
+        "\n")
+    cat("  Pseudo R2 (Cox-Snell)     :", fmt(g$pseudo_r2_cox_snell, digits),
+        "\n")
+    cat("  Pseudo R2 (betareg)       :", fmt(g$pseudo_r2_betareg, digits),
+        "\n")
+  }
 
   if (!is.null(x$marginal_effects)) {
-    cat("\nAverage marginal effects, unit interval\n")
-    print(summary(x$marginal_effects))
+    cat("\nAverage marginal effects, unit interval",
+        if (!is.null(x$random)) "(averaged over the random intercept)", "\n")
+    print(me_table(x$marginal_effects))
   }
   if (!is.null(x$marginal_effects_rescaled)) {
     cat("\nAverage marginal effects, rating scale [",
@@ -475,7 +602,9 @@ NULL
 
 #' @rdname fs_betareg-extractors
 #' @export
-coef.fs_betareg <- function(object, ...) stats::coef(object$model, ...)
+coef.fs_betareg <- function(object, ...) {
+  if (!is.null(object$random)) object$fixef else stats::coef(object$model, ...)
+}
 
 #' @rdname fs_betareg-extractors
 #' @importFrom stats vcov
@@ -498,12 +627,29 @@ nobs.fs_betareg <- function(object, ...) stats::nobs(object$model, ...)
 fitted.fs_betareg <- function(object, ...) stats::fitted(object$model, ...)
 
 
-#' Resolve the `cluster` argument of fs_betareg()
+#' Resolve the `cluster` argument of fs_betareg() and fs_logit()
 #'
+#' @param random Whether the model has a respondent random intercept. Then an
+#'   unspecified `cluster` means no clustering, without a warning.
 #' @return A list with `values` (a vector aligned with the rows of `data`, or
 #'   `NULL` for no clustering) and `name`.
 #' @noRd
-resolve_cluster <- function(cluster, data) {
+resolve_cluster <- function(cluster, data, random = FALSE) {
+  if (random) {
+    if (!is.null(cluster) && !isFALSE(cluster)) {
+      stop("`cluster` cannot be combined with `random` in this version. The ",
+           "random intercept already accounts for the correlation between ",
+           "the answers of one respondent; drop `cluster`, or drop `random` ",
+           "to use cluster-robust standard errors instead.", call. = FALSE)
+    }
+    return(list(values = NULL, name = NULL))
+  }
+  if (is.null(cluster)) {
+    remembered <- fs_attr(data, "id")
+    if (!is.null(remembered) && remembered %in% names(data)) {
+      cluster <- remembered
+    }
+  }
   if (is.null(cluster)) {
     warning("Standard errors treat every rating as independent. In a ",
             "factorial survey each respondent rates several vignettes, so ",
@@ -552,10 +698,39 @@ resolve_cluster <- function(cluster, data) {
   list(values = values, name = name)
 }
 
+#' Strip FactorialSurvey classes from a data frame before model fitting
+#' @noRd
+plain_data_frame <- function(data) {
+  out <- data
+  class(out) <- "data.frame"
+  out
+}
+
+#' Check the `price` argument of a model-fitting function
+#' @noRd
+check_price_arg <- function(price, data) {
+  if (is.null(price)) {
+    return(invisible(TRUE))
+  }
+  if (!is.character(price) || length(price) != 1L || is.na(price)) {
+    stop("`price` must be the name of the price variable.", call. = FALSE)
+  }
+  if (!price %in% names(data)) {
+    stop("Price variable '", price, "' not found in `data`.", call. = FALSE)
+  }
+  if (!is.numeric(data[[price]])) {
+    stop("The price variable must be numeric.", call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
 #' Describe the standard errors in printed output
 #' @noRd
-se_label <- function(cluster) {
-  if (is.null(cluster)) {
+se_label <- function(cluster, random = NULL) {
+  if (!is.null(random)) {
+    paste0("Standard errors: model-based, with a random intercept for ",
+           random$name, " (", random$n_groups, " respondents)")
+  } else if (is.null(cluster)) {
     "Standard errors: model-based (ratings treated as independent)"
   } else {
     paste0("Standard errors: clustered by ", cluster$name, " (",
@@ -585,4 +760,38 @@ betareg_quiet <- function(formula, work, ...) {
       }
     }
   )
+}
+
+
+#' Random-intercept summary for printing
+#' @noRd
+random_summary <- function(object) {
+  r <- object$random
+  if (is.null(r)) {
+    return(NULL)
+  }
+  se_log <- if (!is.null(object$vcov_full)) {
+    sqrt(object$vcov_full[".log_sd", ".log_sd"])
+  } else {
+    NA_real_
+  }
+  r$sd_se <- r$sd * se_log
+  r
+}
+
+#' Print the random-intercept block of a summary
+#' @noRd
+print_random <- function(r, digits = 4) {
+  cat("\nRandom intercept for ", r$name, " (", r$n_groups,
+      " respondents)\n", sep = "")
+  cat("  Standard deviation (logit) :", fmt(r$sd, digits),
+      if (is.finite(r$sd_se)) paste0("(SE ", fmt(r$sd_se, digits), ")") else "",
+      "\n")
+  cat("  Estimation                 :", r$method, "\n")
+}
+
+#' Marginal effects as a printable table
+#' @noRd
+me_table <- function(me) {
+  if (inherits(me, "margins")) summary(me) else me
 }

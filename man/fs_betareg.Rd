@@ -7,11 +7,13 @@
 fs_betareg(
   formula,
   data,
-  scale = c(0, 10),
+  scale = NULL,
   transform = TRUE,
   cluster = NULL,
   compute_me = TRUE,
   verbose = FALSE,
+  random = NULL,
+  price = NULL,
   ...
 )
 }
@@ -23,8 +25,10 @@ model the precision parameter as well as the mean, are supported.}
 \item{data}{A data frame containing the variables in \code{formula}.}
 
 \item{scale}{A numeric vector of length two giving the lower and upper
-bound of the observed rating scale. The default \code{c(0, 10)} matches a
-0 to 10 scale. Ignored when \code{transform} is \code{FALSE}.}
+bound of the observed rating scale, such as \code{c(0, 10)}. If \code{NULL} (the
+default), the scale stored with responses from \code{\link[=fs_responses]{fs_responses()}} or
+\code{\link[=fs_simulate_ratings]{fs_simulate_ratings()}} is used, and otherwise \code{c(0, 10)}. Ignored when
+\code{transform} is \code{FALSE}.}
 
 \item{transform}{A logical value. If \code{TRUE} (the default), the response is
 rescaled from \code{scale} onto the open interval (0, 1). If \code{FALSE}, the
@@ -35,10 +39,13 @@ several vignettes. Give the respondent identifier as a one-sided formula
 such as \code{~ id}, as the name of a column of \code{data}, or as a vector with
 one element per row of \code{data}. Standard errors, marginal effects and
 everything computed from them -- including \code{\link[=fs_mwtp]{fs_mwtp()}} -- are then
-cluster-robust. Use \code{FALSE} to treat every rating as independent. The
-default \code{NULL} does the same but issues a warning, because in a factorial
-survey independence is almost never true and ordinary standard errors
-are then not valid.}
+cluster-robust. Use \code{FALSE} to treat every rating as independent. When
+\code{cluster} is \code{NULL} (the default) and \code{data} comes from
+\code{\link[=fs_responses]{fs_responses()}}, \code{\link[=fs_assign]{fs_assign()}} or \code{\link[=fs_simulate_ratings]{fs_simulate_ratings()}}, which record
+the respondent column, standard errors are clustered by respondent
+automatically. For other data \code{NULL} treats ratings as independent and
+issues a warning, because in a factorial survey independence is almost
+never true and ordinary standard errors are then not valid.}
 
 \item{compute_me}{A logical value. If \code{TRUE} (the default), average
 marginal effects are computed with the \pkg{margins} package when it is
@@ -48,18 +55,34 @@ installed.}
 \code{\link[=message]{message()}}. The default is \code{FALSE}; use \code{summary()} on the result to see
 the fitted model.}
 
+\item{random}{A one-sided formula such as \code{~ id} (or a column name) giving
+the respondent identifier, to add a normally distributed random
+intercept for each respondent. See the section on random intercepts.
+Requires the \pkg{glmmTMB} package. Cannot be combined with \code{cluster}.}
+
+\item{price}{Optionally, the name of the price (cost) variable. It is
+stored with the fit so that \code{\link[=fs_mwtp]{fs_mwtp()}}, \code{\link[=fs_ewtp]{fs_ewtp()}} and \code{\link[=predict]{predict()}}
+need not be told again.}
+
 \item{...}{Further arguments passed to \code{\link[betareg:betareg]{betareg::betareg()}}, such as
-\code{link} or \code{subset}.}
+\code{link} or \code{subset}, or to \code{\link[glmmTMB:glmmTMB]{glmmTMB::glmmTMB()}} when \code{random} is given.}
 }
 \value{
 An object of class \code{fs_betareg}, a list with components:
 \describe{
-\item{\code{model}}{The fitted \code{\link[betareg:betareg]{betareg::betareg()}} object.}
+\item{\code{model}}{The fitted \code{\link[betareg:betareg]{betareg::betareg()}} object, or the
+\code{\link[glmmTMB:glmmTMB]{glmmTMB::glmmTMB()}} object when \code{random} is given.}
 \item{\code{vcov}}{The covariance matrix of the estimates used for all
 inference: cluster-robust when \code{cluster} is given, otherwise the
 model-based matrix.}
 \item{\code{cluster}}{A list describing the clustering (\code{name},
 \code{n_clusters}), or \code{NULL}.}
+\item{\code{random}}{With \code{random}, a list describing the random intercept:
+\code{name}, \code{sd} (its standard deviation on the logit scale),
+\code{n_groups}, \code{phi} (the precision) and \code{method}; otherwise absent.
+Such fits also carry \code{fixef}, the mean-equation coefficients, and
+\code{vcov_full}, their covariance matrix extended by the log standard
+deviation of the random intercept.}
 \item{\code{marginal_effects}}{The \code{margins} object, or \code{NULL}.}
 \item{\code{marginal_effects_rescaled}}{A data frame of average marginal
 effects expressed on the original rating scale, or \code{NULL}.}
@@ -70,6 +93,7 @@ effects expressed on the original rating scale, or \code{NULL}.}
 \item{\code{transform}}{Whether the response was rescaled.}
 \item{\code{rescale_factor}}{The factor mapping effects on (0, 1) back to
 the original scale, or \code{NA} when \code{transform} is \code{FALSE}.}
+\item{\code{price}}{The name of the price variable, or \code{NULL}.}
 \item{\code{call}}{The matched call.}
 }
 }
@@ -128,6 +152,30 @@ or somewhat too large. Cluster-robust standard errors are valid in both
 cases, so use \code{cluster}.
 }
 
+\section{Random intercepts}{
+
+Respondents differ in how they use a rating scale: some rate everything
+generously, others harshly. With \code{random = ~ id} the model gives each
+respondent their own intercept, drawn from a normal distribution whose
+standard deviation is estimated. This absorbs differences in the level of
+ratings; it does not describe differences in what respondents value, for
+which interactions with respondent characteristics and the \code{by} argument
+of \code{\link[=fs_mwtp]{fs_mwtp()}} are the tools.
+
+The model is fitted by \code{\link[glmmTMB:glmmTMB]{glmmTMB::glmmTMB()}} with a beta family and logit
+link, using the Laplace approximation. Standard errors are model-based:
+the random intercept is what accounts for the correlation between one
+respondent's ratings.
+
+The coefficients describe a respondent whose random intercept is zero.
+Because the logistic function is not linear, averaging over respondents
+gives a different, flatter curve. \code{\link[=predict]{predict()}}, \code{\link[=fs_ewtp]{fs_ewtp()}} and the average
+marginal effects reported here therefore integrate over the random
+intercept (by Gauss-Hermite quadrature) and refer to the population of
+respondents. Marginal willingness to pay is a ratio of coefficients and is
+the same for every respondent, so \code{\link[=fs_mwtp]{fs_mwtp()}} needs no such adjustment.
+}
+
 \examples{
 set.seed(123)
 # 50 respondents, each rating 3 vignettes
@@ -150,6 +198,12 @@ summary(fit)
 Ferrari, S. L. P. and Cribari-Neto, F. (2004). Beta regression for
 modelling rates and proportions. \emph{Journal of Applied Statistics}, 31(7),
 799--815. \doi{10.1080/0266476042000214501}
+
+Brooks, M. E., Kristensen, K., van Benthem, K. J., Magnusson, A.,
+Berg, C. W., Nielsen, A., Skaug, H. J., Maechler, M. and Bolker, B. M.
+(2017). glmmTMB balances speed and flexibility among packages for
+zero-inflated generalized linear mixed modeling. \emph{The R Journal}, 9(2),
+378--400. \doi{10.32614/RJ-2017-066}
 
 Smithson, M. and Verkuilen, J. (2006). A better lemon squeezer?
 Maximum-likelihood regression with beta-distributed dependent variables.

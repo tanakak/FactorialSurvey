@@ -16,8 +16,9 @@
 \item{...}{Ignored.}
 }
 \value{
-A data frame with columns \code{scenario}, \code{index}, \code{ewtp},
-\code{std_error}, \code{conf_low} and \code{conf_high}.
+A data frame with columns \code{scenario}, \code{group} (when computed with
+\code{by}), \code{index}, \code{ewtp}, \code{std_error}, \code{conf_low}, \code{conf_high} and
+\code{share_below} and \code{share_within}.
 }
 \description{
 Coerce expected willingness to pay estimates to a data frame

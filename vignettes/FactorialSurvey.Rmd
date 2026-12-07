@@ -20,7 +20,8 @@ be expressed as willingness to pay.
 
 This vignette walks through the workflow with take-away lunch boxes as the
 example: designing the vignettes, deciding how many respondents are needed,
-and analysing real ratings.
+bringing the responses back in, analysing real ratings, and reporting the
+results.
 
 ```{r setup}
 library(FactorialSurvey)
@@ -92,7 +93,36 @@ respondents. `mwtp_relative` is the half-width of the confidence interval as a s
 the true value: 0.3 means roughly plus or minus 30 percent. Use more
 simulations (200 or more) for a final decision.
 
-## 3. Analyse the ratings
+## 3. Bring the responses back in
+
+Survey platforms return one row per respondent, with one column per rating.
+`fs_responses()` matches each column to the vignette it refers to and returns
+one row per rating. Here a small made-up export stands in for the real one:
+column `r1` holds the rating of the vignette each respondent saw first, and so
+on.
+
+```{r responses}
+export <- data.frame(respondent = 1:3, age = c(34, 51, 27),
+                     r1 = c(7, 3, 5), r2 = c(4, 6, 8), r3 = c(9, 2, NA),
+                     r4 = c(5, 5, 6), r5 = c(6, 4, 7), r6 = c(3, 5, 2),
+                     r7 = c(8, 6, 5), r8 = c(2, 5, 9))
+responses <- fs_responses(export, schedule, ratings = paste0("r", 1:8))
+head(responses[, c("respondent", "position", "main", "price", "rating",
+                   "age")])
+```
+
+If the platform randomised the order itself and records ratings in design
+order, as a Qualtrics Loop & Merge export does, use `by = "vignette"`.
+`fs_check_responses()` then lists respondents who gave every vignette the
+same rating, skipped ratings or finished implausibly fast. It removes no one:
+whether to exclude them is a decision to make, and report, before looking at
+the results.
+
+```{r check}
+fs_check_responses(responses)
+```
+
+## 4. Analyse the ratings
 
 The `bento` data hold real ratings of eight lunch-box vignettes by 48
 students, on a 0 to 10 purchase-intention scale.
@@ -103,21 +133,33 @@ head(bento)
 
 `fs_betareg()` fits a beta regression, which respects the bounds of the
 rating scale. Each student rated eight vignettes, so the ratings of one
-person are correlated; `cluster` makes the standard errors robust to this.
+person are correlated, and standard errors are clustered by respondent. Data
+from `fs_responses()` -- and `bento` -- remember which column identifies
+respondents, so this happens without `cluster = ~ respondent`. Naming the
+price variable once spares naming it again later.
 
 ```{r fit}
 fit <- fs_betareg(rating ~ main + side + info + price, data = bento,
-                  cluster = ~ respondent, compute_me = FALSE)
+                  price = "price", compute_me = FALSE)
 summary(fit)
 ```
 
-## 4. Willingness to pay
+`predict()` gives the expected rating for any lunch box at any price,
+including ones nobody was shown.
+
+```{r predict}
+chicken <- data.frame(main = "teriyaki chicken", side = 1, info = 1,
+                      price = c(700, 900, 1100, 1300))
+predict(fit, chicken, interval = "confidence")
+```
+
+## 5. Willingness to pay
 
 The marginal willingness to pay (MWTP) values each attribute in yen: the
 price change that would offset it.
 
 ```{r mwtp}
-w <- fs_mwtp(fit, price = "price")
+w <- fs_mwtp(fit)
 w
 plot(w)
 ```
@@ -134,12 +176,50 @@ boxes <- data.frame(
   info = c(0, 0, 1),
   row.names = c("Fish, plain", "Chicken, plain", "Chicken, full")
 )
-e <- fs_ewtp(fit, boxes, price = "price")
+e <- fs_ewtp(fit, boxes)
 e
 plot(e) + ggplot2::labs(x = "Expected willingness to pay (yen)")
 ```
 
-## 5. Yes/no responses
+The integral behind EWTP runs over all prices, but the students only saw
+prices from 700 to 1,300 yen. The `below` and `within` columns show how much
+of each EWTP comes from below and from within that range; the rest comes
+from above it. `upper = "max"` drops the part above the highest price shown.
+
+```{r ewtp-max}
+fs_ewtp(fit, boxes, upper = "max")
+```
+
+## 6. Differences between respondents
+
+Respondents may value attributes differently. Observed differences are
+modelled with interactions between attributes and respondent
+characteristics, and `by` turns them into MWTP for each group, with a test of
+the difference. The `bento` data have no respondent characteristics, so a
+made-up grouping is used here purely to show the syntax.
+
+```{r by}
+bento2 <- bento
+bento2$group <- ifelse(bento2$respondent <= 24, "A", "B")
+fit_g <- fs_betareg(rating ~ (main + side + info + price) * group,
+                    data = bento2, price = "price", compute_me = FALSE)
+fs_mwtp(fit_g, variable = c("side", "info"), by = "group")
+```
+
+Respondents also differ in how they use the scale: some rate everything
+generously, others harshly. A random intercept for each respondent absorbs
+this (it needs the 'glmmTMB' package for ratings and 'lme4' for yes/no
+answers). Predictions and EWTP are then averaged over respondents.
+
+```{r random, eval = requireNamespace("glmmTMB", quietly = TRUE)}
+fit_re <- fs_betareg(rating ~ main + side + info + price, data = bento,
+                     random = ~ respondent, price = "price",
+                     compute_me = FALSE)
+fit_re
+fs_ewtp(fit_re, boxes)
+```
+
+## 7. Yes/no responses
 
 When respondents answer whether they would accept a scenario at the stated
 cost, `fs_logit()` takes the place of `fs_betareg()`, and `fs_mwtp()` and
@@ -155,8 +235,20 @@ yesno <- fs_simulate_ratings(
   name = "buy", seed = 2
 )
 lfit <- fs_logit(buy ~ main + side + info + price, data = yesno,
-                 cluster = ~ respondent, compute_me = FALSE)
-fs_mwtp(lfit, price = "price")
+                 price = "price", compute_me = FALSE)
+fs_mwtp(lfit)
+```
+
+## 8. Tables for reports
+
+`tidy()` and `glance()` (from the 'generics' or 'broom' packages) return
+estimates as plain data frames, so they work with table makers such as
+'modelsummary' and 'gt'.
+
+```{r tidy, eval = requireNamespace("generics", quietly = TRUE)}
+generics::tidy(fit, conf.int = TRUE)
+generics::glance(fit)
+generics::tidy(w)
 ```
 
 ## References

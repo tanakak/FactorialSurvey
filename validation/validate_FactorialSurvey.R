@@ -478,12 +478,20 @@ check("E2", "housekeeping", "Seeded functions leave the caller's RNG untouched",
 })
 
 check("E3", "housekeeping", "Missing cluster triggers a warning; FALSE is silent", {
-  w1 <- tryCatch({ fs_betareg(rating ~ price, bento, compute_me = FALSE); FALSE },
+  ## A plain data frame does not say which column identifies respondents.
+  plain <- data.frame(as.list(bento))
+  w1 <- tryCatch({ fs_betareg(rating ~ price, plain, compute_me = FALSE); FALSE },
                  warning = function(w) grepl("independent", conditionMessage(w)))
-  w2 <- tryCatch({ fs_betareg(rating ~ price, bento, cluster = FALSE,
+  w2 <- tryCatch({ fs_betareg(rating ~ price, plain, cluster = FALSE,
                               compute_me = FALSE); TRUE },
                  warning = function(w) FALSE)
-  list(ok = isTRUE(w1) && isTRUE(w2), detail = "")
+  ## bento (like data from fs_responses()) records it: clustered, no warning.
+  w3 <- tryCatch({
+    f <- fs_betareg(rating ~ price, bento, compute_me = FALSE)
+    identical(f$cluster$name, "respondent")
+  }, warning = function(w) FALSE)
+  list(ok = isTRUE(w1) && isTRUE(w2) && isTRUE(w3),
+       detail = "plain data warn; bento clusters by respondent automatically")
 })
 
 ## =============================================================================

@@ -7,11 +7,12 @@
 fs_mwtp(
   object,
   variable = NULL,
-  price,
+  price = NULL,
   method = c("delta", "krinsky-robb", "fieller"),
   level = 0.95,
   n_sim = 5000,
-  seed = NULL
+  seed = NULL,
+  by = NULL
 )
 }
 \arguments{
@@ -25,7 +26,8 @@ return a named vector and a conformable matrix.}
 intercept, the price coefficient and the precision parameter is used, and
 a table of MWTP values is returned.}
 
-\item{price}{The name of the price coefficient.}
+\item{price}{The name of the price coefficient. May be omitted when it was
+given to \code{\link[=fs_betareg]{fs_betareg()}} or \code{\link[=fs_logit]{fs_logit()}}.}
 
 \item{method}{The interval method. One of \code{"delta"} (the delta method,
 the default), \code{"krinsky-robb"} (simulation from the estimated sampling
@@ -38,12 +40,24 @@ which respects the skewness of a ratio).}
 
 \item{seed}{A single number making the Krinsky-Robb draws reproducible, or
 \code{NULL}. The caller's random number state is restored on exit.}
+
+\item{by}{The name of a respondent characteristic, such as \code{"gender"}, to
+compute MWTP separately for each of its groups; or a named list giving
+values of a numeric characteristic, such as \code{list(age = c(30, 50))}. The
+model must contain interactions between that characteristic and the
+attributes (or the price), for example
+\code{rating ~ (main + side + price) * gender}. Only \code{fs_betareg} and
+\code{fs_logit} fits are supported. See the section on groups.}
 }
 \value{
 An object of class \code{fs_mwtp}, a list with components:
 \describe{
-\item{\code{estimates}}{A data frame with one row per attribute and columns
-\code{variable}, \code{mwtp}, \code{std_error}, \code{conf_low} and \code{conf_high}.}
+\item{\code{estimates}}{A data frame with one row per attribute (per group
+with \code{by}) and columns \code{variable}, \code{group} (with \code{by}), \code{mwtp},
+\code{std_error}, \code{conf_low} and \code{conf_high}.}
+\item{\code{differences}}{With \code{by}, a data frame of differences in MWTP
+between each group and the first, with standard errors, confidence
+limits and p-values; otherwise \code{NULL}.}
 \item{\code{price}}{The name of the price coefficient.}
 \item{\code{method}}{The interval method used.}
 \item{\code{level}}{The confidence level.}
@@ -83,7 +97,26 @@ The coefficients enter on the scale of the linear predictor. For a beta
 regression with a logit link the ratio is therefore a ratio of effects on
 the latent scale, which is the conventional definition of MWTP but is not
 the same as the ratio of average marginal effects on the response scale.
+
+For a model with a respondent random intercept (\code{random} in
+\code{\link[=fs_betareg]{fs_betareg()}} or \code{\link[=fs_logit]{fs_logit()}}) the ratio is the same for every
+respondent, because the intercept cancels.
 }
+\section{Groups}{
+
+Differences in what respondents value are modelled with interactions
+between attributes and respondent characteristics. In a model such as
+\code{rating ~ (side + price) * gender}, the coefficient of \code{side} for women is
+the main effect plus the interaction \code{side:genderfemale}, and likewise for
+the price. With \code{by = "gender"} these sums are formed for each group and
+turned into MWTP, with intervals that take the covariance of all the
+coefficients involved into account. Differences from the first group are
+tested with the delta method (or, with \code{method = "krinsky-robb"}, read off
+the simulated differences). If the model has no such interactions the
+groups necessarily have the same MWTP, and a warning says so. Only
+two-way interactions with the \code{by} variable are used.
+}
+
 \examples{
 set.seed(123)
 n <- 200   # 50 respondents x 4 vignettes
@@ -105,6 +138,12 @@ fs_mwtp(fit, price = "price")
 # A single attribute, with a simulation-based interval
 fs_mwtp(fit, variable = "quality", price = "price",
         method = "krinsky-robb", n_sim = 500, seed = 1)
+
+# Separately for two groups of respondents
+d$group <- rep(c("a", "b"), each = 100)
+fit2 <- fs_betareg(rating ~ (quality + speed + price) * group, data = d,
+                   cluster = ~ id, compute_me = FALSE, price = "price")
+fs_mwtp(fit2, by = "group")
 }
 \references{
 Krinsky, I. and Robb, A. L. (1986). On approximating the statistical

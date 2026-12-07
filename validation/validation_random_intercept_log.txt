@@ -1,0 +1,23 @@
+Random-intercept models (FactorialSurvey 0.4.0 development), 2026-12-07
+validation/validate_random_intercept.R, 200 replications per response type
+Design: 12 vignettes in 2 blocks, 200 respondents x 6 vignettes
+Truth: (Intercept) 0.8, qhigh 0.9, sfast 0.4, cost -0.006, SD of random intercept 1.2, phi 8
+Binary: fs_logit(random = ~ respondent), lme4 adaptive quadrature (20 points)
+Rating: fs_betareg(random = ~ respondent), glmmTMB Laplace; unrounded ratings
+Coverage of nominal 95% intervals (Monte Carlo SE about 0.015):
+
+                       binary   rating
+coefficient qhigh      0.955    0.925
+coefficient cost       0.945    0.920
+random-intercept SD    0.930    0.915
+EWTP (upper = Inf)     0.945    0.945
+EWTP (upper = 400)     0.935    0.960
+predicted mean, 300    0.950    0.960
+
+Mean estimates: SD 1.19 (binary) / 1.16 (rating) vs 1.2;
+EWTP 387 / 384 vs 382; EWTP to 400: 265 / 264 vs 264; P(300) 0.562 / 0.560 vs 0.558.
+Coefficient bias: qhigh +0.003 / -0.009; cost -0.00001 / +0.00009.
+
+Note: the beta mixed model's coefficient intervals are somewhat narrow
+(coverage 0.92), about two Monte Carlo standard errors below 0.95.
+Population-averaged EWTP and predictions are well calibrated for both.

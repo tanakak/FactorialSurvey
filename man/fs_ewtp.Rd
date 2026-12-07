@@ -7,12 +7,15 @@
 fs_ewtp(
   object,
   newdata,
-  price,
+  price = NULL,
   method = c("delta", "krinsky-robb"),
   average = FALSE,
   level = 0.95,
   n_sim = 5000,
-  seed = NULL
+  seed = NULL,
+  upper = Inf,
+  by = NULL,
+  re = c("marginal", "conditional")
 )
 }
 \arguments{
@@ -29,15 +32,17 @@ worth, not the response at a given price. Row names, when set, are used
 to label the scenarios.}
 
 \item{price}{The name of the price (cost) variable. It must enter the model
-as a single numeric term with a negative coefficient.}
+as a single numeric term with a negative coefficient. May be omitted when
+it was given to \code{\link[=fs_betareg]{fs_betareg()}} or \code{\link[=fs_logit]{fs_logit()}}.}
 
 \item{method}{How the confidence interval is obtained: \code{"delta"} (the
 default) or \code{"krinsky-robb"} (simulation from the estimated sampling
 distribution of the coefficients).}
 
 \item{average}{A logical value. If \code{TRUE}, the EWTP is averaged over the
-rows of \code{newdata} and a single estimate is returned. Use it with one row
-per respondent to obtain a sample mean of individual EWTP.}
+rows of \code{newdata} and a single estimate is returned (one per group with
+\code{by}). Use it with one row per respondent to obtain a sample mean of
+individual EWTP.}
 
 \item{level}{The confidence level of the interval.}
 
@@ -45,17 +50,45 @@ per respondent to obtain a sample mean of individual EWTP.}
 
 \item{seed}{A single number making the Krinsky-Robb draws reproducible, or
 \code{NULL}. The caller's random number state is restored on exit.}
+
+\item{upper}{The upper limit of the willingness-to-pay distribution. \code{Inf}
+(the default) gives the mean of the distribution truncated at zero, as in
+Hanemann (1989). A number truncates it from above as well, and \code{"max"}
+uses the highest price in the estimation data. See Details.}
+
+\item{by}{The name of a respondent characteristic in the model, such as
+\code{"gender"}, to compute EWTP separately for each of its groups; or a named
+list giving values of a numeric characteristic, such as
+\code{list(age = c(30, 50))}. The column of that name in \code{newdata}, if any,
+is overwritten. Differences from the first group are reported.}
+
+\item{re}{For models fitted with \code{random}: \code{"marginal"} (the default)
+averages the EWTP over the random intercept, giving the mean for the
+population of respondents; \code{"conditional"} gives it for a respondent
+whose random intercept is zero. Ignored for other models.}
 }
 \value{
 An object of class \code{fs_ewtp}, a list with components:
 \describe{
 \item{\code{estimates}}{A data frame with one row per scenario (or a single
-row when \code{average = TRUE}) and columns \code{scenario}, \code{index} (the
-utility index \eqn{x'\beta} at zero cost), \code{ewtp}, \code{std_error},
-\code{conf_low} and \code{conf_high}.}
+row when \code{average = TRUE}) and columns \code{scenario}, \code{group} (with
+\code{by}), \code{index} (the utility index \eqn{x'\beta} at zero cost),
+\code{ewtp}, \code{std_error}, \code{conf_low}, \code{conf_high}, \code{share_below} and
+\code{share_within}: the shares of the untruncated EWTP that come from
+prices below the lowest price in the estimation data and from prices
+between the lowest and the highest. The remainder comes from prices
+above the highest.}
+\item{\code{differences}}{With \code{by}, a data frame of differences in EWTP
+between each group and the first, with standard errors, confidence
+limits and p-values; otherwise \code{NULL}.}
 \item{\code{price}}{The name of the price variable.}
 \item{\code{method}}{The interval method used.}
 \item{\code{level}}{The confidence level.}
+\item{\code{upper}}{The upper limit of integration.}
+\item{\code{price_range}}{The lowest and highest price in the estimation
+data.}
+\item{\code{random}}{\code{"marginal"} when the EWTP was averaged over a random
+intercept, otherwise \code{NULL}.}
 \item{\code{draws}}{The simulated EWTP values, for
 \code{method = "krinsky-robb"}; otherwise \code{NULL}.}
 \item{\code{n_invalid}}{The number of Krinsky-Robb draws discarded because
@@ -98,6 +131,33 @@ non-linear function with \eqn{\gamma} in the denominator, the
 Krinsky-Robb interval is preferable when the price coefficient is
 imprecise.
 }
+\section{Prices beyond those shown}{
+
+The integral runs over all prices from zero upwards, but respondents only
+saw prices within the range of the design. Much of the EWTP can come from
+prices below or above that range, where the logistic curve is an
+extrapolation; \code{share_below} and \code{share_within} show how the EWTP divides
+between the three regions. Truncating the integral at
+\code{upper},
+\deqn{E_U(\mathrm{WTP}) = \int_0^U \Lambda(x'\beta - \gamma R)\, dR =
+  \frac{1}{\gamma} \left[\ln\{1 + \exp(x'\beta)\} -
+  \ln\{1 + \exp(x'\beta - \gamma U)\}\right],}
+removes the part above \code{U}. Which figure to report is a substantive
+choice; reporting both, with the shares, shows how much the result depends
+on extrapolation.
+}
+
+\section{Random intercepts}{
+
+For a model fitted with \code{random}, each respondent has their own utility
+index, shifted by a normally distributed random intercept. With
+\code{re = "marginal"} the EWTP is averaged over that distribution by
+Gauss-Hermite quadrature. Because the EWTP is a convex function of the
+index, this average exceeds the EWTP of a respondent at the centre of the
+distribution. Intervals include the uncertainty of the random-intercept
+standard deviation.
+}
+
 \examples{
 set.seed(42)
 n_resp <- 80
@@ -115,6 +175,9 @@ fit <- fs_logit(support ~ quality + speed + cost, data = d,
 scenarios <- data.frame(quality = c(0, 1, 1), speed = c(0, 0, 1),
                         row.names = c("status quo", "quality", "both"))
 fs_ewtp(fit, scenarios, price = "cost")
+
+# Only the part of the distribution within the prices shown
+fs_ewtp(fit, scenarios, price = "cost", upper = "max")
 }
 \references{
 Hanemann, W. M. (1984). Welfare evaluations in contingent valuation

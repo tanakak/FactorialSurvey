@@ -99,7 +99,10 @@ fs_williams <- function(k) {
 #'       [fs_vignette_text()].}
 #'   }
 #'   The number of distinct orders used is attached as the `n_orders`
-#'   attribute, and the ordering method as `order`.
+#'   attribute, and the ordering method as `order`. The schedule also records
+#'   that `respondent` identifies respondents, so that [fs_betareg()] and
+#'   [fs_logit()] cluster standard errors by it when the schedule, with
+#'   responses added, is analysed.
 #'
 #' @details
 #' Respondents are assigned to blocks by dealing round: respondent 1 gets block
@@ -227,6 +230,7 @@ fs_assign <- function(design,
   attr(schedule, "n_orders") <- n_orders
   attr(schedule, "order") <- order
   attr(schedule, "factors") <- attr(design, "factors")
+  attr(schedule, "fs_id") <- "respondent"
   class(schedule) <- c("fs_assignment", "data.frame")
   schedule
 }

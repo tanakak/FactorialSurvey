@@ -1,7 +1,7 @@
 Package: FactorialSurvey
 Type: Package
 Title: Design and Analysis of Factorial Survey (Vignette) Experiments
-Version: 0.3.0
+Version: 0.3.0.9000
 Authors@R: c(
     person("Katsuya", "Tanaka", , "katsuyat@gmail.com",
            role = c("aut", "cre", "cph"),
@@ -41,6 +41,10 @@ Imports:
     ggplot2 (>= 3.4.0),
     sandwich
 Suggests:
+    generics,
+    glmmTMB,
+    lme4,
+    numDeriv,
     openxlsx,
     margins,
     testthat (>= 3.0.0),

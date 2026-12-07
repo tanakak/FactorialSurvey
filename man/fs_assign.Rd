@@ -38,7 +38,10 @@ responses can be matched back to the design.}
 \code{\link[=fs_vignette_text]{fs_vignette_text()}}.}
 }
 The number of distinct orders used is attached as the \code{n_orders}
-attribute, and the ordering method as \code{order}.
+attribute, and the ordering method as \code{order}. The schedule also records
+that \code{respondent} identifies respondents, so that \code{\link[=fs_betareg]{fs_betareg()}} and
+\code{\link[=fs_logit]{fs_logit()}} cluster standard errors by it when the schedule, with
+responses added, is analysed.
 }
 \description{
 Turns a design into the schedule a survey platform actually needs: one row

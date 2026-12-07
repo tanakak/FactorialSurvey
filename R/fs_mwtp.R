@@ -19,7 +19,8 @@
 #'   `coef(object)`. If `NULL` (the default), every coefficient other than the
 #'   intercept, the price coefficient and the precision parameter is used, and
 #'   a table of MWTP values is returned.
-#' @param price The name of the price coefficient.
+#' @param price The name of the price coefficient. May be omitted when it was
+#'   given to [fs_betareg()] or [fs_logit()].
 #' @param method The interval method. One of `"delta"` (the delta method,
 #'   the default), `"krinsky-robb"` (simulation from the estimated sampling
 #'   distribution of the coefficients) or `"fieller"` (Fieller's theorem,
@@ -28,11 +29,22 @@
 #' @param n_sim The number of draws used by `method = "krinsky-robb"`.
 #' @param seed A single number making the Krinsky-Robb draws reproducible, or
 #'   `NULL`. The caller's random number state is restored on exit.
+#' @param by The name of a respondent characteristic, such as `"gender"`, to
+#'   compute MWTP separately for each of its groups; or a named list giving
+#'   values of a numeric characteristic, such as `list(age = c(30, 50))`. The
+#'   model must contain interactions between that characteristic and the
+#'   attributes (or the price), for example
+#'   `rating ~ (main + side + price) * gender`. Only `fs_betareg` and
+#'   `fs_logit` fits are supported. See the section on groups.
 #'
 #' @return An object of class `fs_mwtp`, a list with components:
 #'   \describe{
-#'     \item{`estimates`}{A data frame with one row per attribute and columns
-#'       `variable`, `mwtp`, `std_error`, `conf_low` and `conf_high`.}
+#'     \item{`estimates`}{A data frame with one row per attribute (per group
+#'       with `by`) and columns `variable`, `group` (with `by`), `mwtp`,
+#'       `std_error`, `conf_low` and `conf_high`.}
+#'     \item{`differences`}{With `by`, a data frame of differences in MWTP
+#'       between each group and the first, with standard errors, confidence
+#'       limits and p-values; otherwise `NULL`.}
 #'     \item{`price`}{The name of the price coefficient.}
 #'     \item{`method`}{The interval method used.}
 #'     \item{`level`}{The confidence level.}
@@ -61,6 +73,23 @@
 #' regression with a logit link the ratio is therefore a ratio of effects on
 #' the latent scale, which is the conventional definition of MWTP but is not
 #' the same as the ratio of average marginal effects on the response scale.
+#'
+#' For a model with a respondent random intercept (`random` in
+#' [fs_betareg()] or [fs_logit()]) the ratio is the same for every
+#' respondent, because the intercept cancels.
+#'
+#' @section Groups:
+#' Differences in what respondents value are modelled with interactions
+#' between attributes and respondent characteristics. In a model such as
+#' `rating ~ (side + price) * gender`, the coefficient of `side` for women is
+#' the main effect plus the interaction `side:genderfemale`, and likewise for
+#' the price. With `by = "gender"` these sums are formed for each group and
+#' turned into MWTP, with intervals that take the covariance of all the
+#' coefficients involved into account. Differences from the first group are
+#' tested with the delta method (or, with `method = "krinsky-robb"`, read off
+#' the simulated differences). If the model has no such interactions the
+#' groups necessarily have the same MWTP, and a warning says so. Only
+#' two-way interactions with the `by` variable are used.
 #'
 #' @references
 #' Krinsky, I. and Robb, A. L. (1986). On approximating the statistical
@@ -96,18 +125,29 @@
 #' # A single attribute, with a simulation-based interval
 #' fs_mwtp(fit, variable = "quality", price = "price",
 #'         method = "krinsky-robb", n_sim = 500, seed = 1)
+#'
+#' # Separately for two groups of respondents
+#' d$group <- rep(c("a", "b"), each = 100)
+#' fit2 <- fs_betareg(rating ~ (quality + speed + price) * group, data = d,
+#'                    cluster = ~ id, compute_me = FALSE, price = "price")
+#' fs_mwtp(fit2, by = "group")
 fs_mwtp <- function(object,
                     variable = NULL,
-                    price,
+                    price = NULL,
                     method = c("delta", "krinsky-robb", "fieller"),
                     level = 0.95,
                     n_sim = 5000,
-                    seed = NULL) {
+                    seed = NULL,
+                    by = NULL) {
 
   method <- match.arg(method)
 
-  if (missing(price) || !is.character(price) || length(price) != 1L) {
-    stop("`price` must be the name of a single coefficient.", call. = FALSE)
+  if (is.null(price) && inherits(object, c("fs_betareg", "fs_logit"))) {
+    price <- object[["price"]]
+  }
+  if (is.null(price) || !is.character(price) || length(price) != 1L) {
+    stop("`price` must be the name of a single coefficient, given here or ",
+         "when fitting the model.", call. = FALSE)
   }
   if (!is.numeric(level) || length(level) != 1L || level <= 0 || level >= 1) {
     stop("`level` must be a single number strictly between 0 and 1.",
@@ -135,28 +175,40 @@ fs_mwtp <- function(object,
          paste(names(beta), collapse = ", "), call. = FALSE)
   }
 
-  if (is.null(variable)) {
-    drop <- c(price, "(Intercept)", "(phi)", "(Intercept).1",
-              "(phi)_(Intercept)")
-    variable <- setdiff(names(beta), drop)
-    variable <- variable[!grepl("^\\(phi\\)", variable)]
-    if (length(variable) == 0L) {
-      stop("No attribute coefficients left once the intercept, the price ",
-           "coefficient and the precision parameter are set aside.",
+  ## ---- Groups: rewrite the coefficients as group-specific combinations -----
+  groups <- NULL
+  L <- NULL
+  if (!is.null(by)) {
+    gl <- mwtp_group_combinations(object, beta, variable, price, by)
+    groups <- gl$groups
+    L <- gl$L
+    variable <- gl$variable
+    beta_g <- drop(L %*% beta)
+    vc_g <- L %*% vc %*% t(L)
+  } else {
+    if (is.null(variable)) {
+      drop <- c(price, "(Intercept)", "(phi)", "(Intercept).1",
+                "(phi)_(Intercept)")
+      variable <- setdiff(names(beta), drop)
+      variable <- variable[!grepl("^\\(phi\\)", variable)]
+      if (length(variable) == 0L) {
+        stop("No attribute coefficients left once the intercept, the price ",
+             "coefficient and the precision parameter are set aside.",
+             call. = FALSE)
+      }
+    }
+    unknown <- setdiff(variable, names(beta))
+    if (length(unknown) > 0L) {
+      stop("Coefficient(s) not found: ", paste(unknown, collapse = ", "),
+           ". Available coefficients: ", paste(names(beta), collapse = ", "),
            call. = FALSE)
     }
-  }
-  unknown <- setdiff(variable, names(beta))
-  if (length(unknown) > 0L) {
-    stop("Coefficient(s) not found: ", paste(unknown, collapse = ", "),
-         ". Available coefficients: ", paste(names(beta), collapse = ", "),
-         call. = FALSE)
-  }
-  if (price %in% variable) {
-    stop("`variable` must not include the price coefficient.", call. = FALSE)
+    if (price %in% variable) {
+      stop("`variable` must not include the price coefficient.", call. = FALSE)
+    }
   }
 
-  draws <- NULL
+  draws_mat <- NULL
   if (method == "krinsky-robb") {
     check_seed(seed)
     if (!is.null(seed)) {
@@ -165,29 +217,158 @@ fs_mwtp <- function(object,
       set.seed(seed)
     }
     draws_mat <- rmvnorm_chol(n_sim, beta, vc)
-    draws <- matrix(NA_real_, nrow = n_sim, ncol = length(variable),
-                    dimnames = list(NULL, variable))
-    for (v in variable) {
-      draws[, v] <- -draws_mat[, v] / draws_mat[, price]
+    if (!is.null(L)) {
+      draws_mat <- draws_mat %*% t(L)
     }
   }
 
-  rows <- lapply(variable, function(v) {
-    mwtp_one(v, price, beta, vc, method, level,
-             draws = if (is.null(draws)) NULL else draws[, v])
-  })
-  estimates <- do.call(rbind, rows)
+  ## One pass per group (a single pass without `by`).
+  group_list <- if (is.null(groups)) list(NULL) else as.list(groups)
+  estimates <- list()
+  draws <- NULL
+  grads <- list()
+  for (g in group_list) {
+    suffix <- if (is.null(g)) "" else paste0(" @ ", g)
+    bnames <- paste0(c(variable, price), suffix)
+    b <- if (is.null(g)) beta[c(variable, price)] else beta_g[bnames]
+    names(b) <- c(variable, price)
+    v <- if (is.null(g)) {
+      vc[c(variable, price), c(variable, price), drop = FALSE]
+    } else {
+      vc_g[bnames, bnames, drop = FALSE]
+    }
+    dimnames(v) <- list(c(variable, price), c(variable, price))
+    d_g <- NULL
+    if (!is.null(draws_mat)) {
+      cols <- if (is.null(g)) c(variable, price) else bnames
+      dm <- draws_mat[, cols, drop = FALSE]
+      d_g <- matrix(NA_real_, nrow = n_sim, ncol = length(variable),
+                    dimnames = list(NULL, variable))
+      for (j in seq_along(variable)) {
+        d_g[, j] <- -dm[, j] / dm[, length(cols)]
+      }
+    }
+    rows <- lapply(variable, function(vv) {
+      mwtp_one(vv, price, b, v, method, level,
+               draws = if (is.null(d_g)) NULL else d_g[, vv])
+    })
+    est <- do.call(rbind, rows)
+    if (!is.null(g)) {
+      est <- cbind(est[, "variable", drop = FALSE], group = g,
+                   est[, -1L, drop = FALSE], stringsAsFactors = FALSE)
+      ## Delta-method gradient of each MWTP with respect to `beta`.
+      for (vv in variable) {
+        la <- L[paste0(vv, suffix), ]
+        lp <- L[paste0(price, suffix), ]
+        a <- sum(la * beta)
+        p <- sum(lp * beta)
+        grads[[length(grads) + 1L]] <- -la / p + a * lp / p^2
+      }
+    }
+    estimates[[length(estimates) + 1L]] <- est
+    if (!is.null(d_g)) {
+      colnames(d_g) <- if (is.null(g)) variable else
+        paste(variable, g, sep = " | ")
+      draws <- cbind(draws, d_g)
+    }
+  }
+  estimates <- do.call(rbind, estimates)
   rownames(estimates) <- NULL
 
+  differences <- NULL
+  if (!is.null(groups)) {
+    G <- do.call(rbind, grads)
+    differences <- group_differences(estimates, G, vc, draws, level,
+                                     key = "variable", value = "mwtp")
+    if (!isTRUE(gl$interacted)) {
+      warning("The model has no interactions between `", gl$var, "` and the ",
+              "attributes or the price, so MWTP is the same in every group ",
+              "by construction.", call. = FALSE)
+    }
+  }
+
   out <- list(
-    estimates = estimates,
-    price     = price,
-    method    = method,
-    level     = level,
-    draws     = draws
+    estimates   = estimates,
+    differences = differences,
+    price       = price,
+    method      = method,
+    level       = level,
+    draws       = draws
   )
   class(out) <- "fs_mwtp"
   out
+}
+
+
+#' Group-specific coefficient combinations for fs_mwtp(by = ...)
+#'
+#' For each group, the coefficient of an attribute is its main effect plus
+#' its interactions with the `by` variable evaluated at that group; likewise
+#' for the price. The result is a matrix `L` with one row per (coefficient,
+#' group) and one column per model coefficient.
+#' @noRd
+mwtp_group_combinations <- function(object, beta, variable, price, by) {
+  info <- model_info(object)
+  spec <- resolve_by(by, info)
+  var <- spec$var
+
+  ## Columns that the `by` variable contributes, evaluated at each group.
+  by_terms <- stats::terms(stats::reformulate(var))
+  ref_row <- info$frame[1L, , drop = FALSE]
+  by_cols <- lapply(spec$values, function(val) {
+    nd <- ref_row
+    nd[[var]] <- val
+    mf <- stats::model.frame(by_terms, nd, xlev = info$xlevels[var])
+    mm <- stats::model.matrix(by_terms, mf,
+                              contrasts.arg = info$contrasts[var])
+    cols <- setdiff(colnames(mm), "(Intercept)")
+    stats::setNames(as.numeric(mm[1L, cols]), cols)
+  })
+  by_names <- names(by_cols[[1L]])
+
+  main <- names(beta)[!grepl(":", names(beta), fixed = TRUE)]
+  if (is.null(variable)) {
+    variable <- setdiff(main, c(price, "(Intercept)", by_names))
+    variable <- variable[!grepl("^\\(phi\\)", variable)]
+    if (length(variable) == 0L) {
+      stop("No attribute coefficients to compare across groups.",
+           call. = FALSE)
+    }
+  }
+  unknown <- setdiff(variable, names(beta))
+  if (length(unknown) > 0L) {
+    stop("Coefficient(s) not found: ", paste(unknown, collapse = ", "), ".",
+         call. = FALSE)
+  }
+
+  inter <- names(beta)[grepl(":", names(beta), fixed = TRUE)]
+  parts <- strsplit(inter, ":", fixed = TRUE)
+  interacted <- FALSE
+  rows <- list()
+  row_names <- character(0L)
+  for (gi in seq_along(spec$values)) {
+    bv <- by_cols[[gi]]
+    for (cf in c(variable, price)) {
+      l <- stats::setNames(numeric(length(beta)), names(beta))
+      l[cf] <- 1
+      for (j in seq_along(inter)) {
+        pj <- parts[[j]]
+        if (cf %in% pj) {
+          others <- setdiff(pj, cf)
+          if (length(others) == 1L && others %in% by_names) {
+            l[inter[j]] <- bv[[others]]
+            interacted <- TRUE
+          }
+        }
+      }
+      rows[[length(rows) + 1L]] <- l
+      row_names <- c(row_names, paste0(cf, " @ ", spec$labels[gi]))
+    }
+  }
+  L <- do.call(rbind, rows)
+  rownames(L) <- row_names
+  list(L = L, groups = spec$labels, variable = variable, var = var,
+       interacted = interacted)
 }
 
 
@@ -331,15 +512,22 @@ print.fs_mwtp <- function(x, digits = 4, ...) {
   cat("  Confidence level  :", paste0(100 * x$level, "%"), "\n\n")
 
   tbl <- x$estimates
-  out <- data.frame(
-    variable = tbl$variable,
-    MWTP     = round(tbl$mwtp, digits),
-    SE       = round(tbl$std_error, digits),
-    lower    = round(tbl$conf_low, digits),
-    upper    = round(tbl$conf_high, digits),
-    stringsAsFactors = FALSE
-  )
+  out <- data.frame(variable = tbl$variable, stringsAsFactors = FALSE)
+  if (!is.null(tbl$group)) out$group <- tbl$group
+  out$MWTP  <- round(tbl$mwtp, digits)
+  out$SE    <- round(tbl$std_error, digits)
+  out$lower <- round(tbl$conf_low, digits)
+  out$upper <- round(tbl$conf_high, digits)
   print(out, row.names = FALSE)
+  if (!is.null(x$differences)) {
+    cat("\nDifferences between groups\n")
+    d <- x$differences
+    for (col in c("difference", "std_error", "conf_low", "conf_high")) {
+      d[[col]] <- round(d[[col]], digits)
+    }
+    d$p_value <- format.pval(d$p_value, digits = 3)
+    print(d, row.names = FALSE)
+  }
   invisible(x)
 }
 
@@ -351,8 +539,8 @@ print.fs_mwtp <- function(x, digits = 4, ...) {
 #' @param optional Passed to [as.data.frame()]; normally left as `FALSE`.
 #' @param ... Ignored.
 #'
-#' @return A data frame with columns `variable`, `mwtp`, `std_error`,
-#'   `conf_low` and `conf_high`.
+#' @return A data frame with columns `variable`, `group` (when computed with
+#'   `by`), `mwtp`, `std_error`, `conf_low` and `conf_high`.
 #' @export
 #' @examples
 #' set.seed(1)

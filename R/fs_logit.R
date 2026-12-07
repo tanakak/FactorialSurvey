@@ -14,25 +14,39 @@
 #' @param cluster How to account for repeated responses from the same
 #'   respondent, exactly as in [fs_betareg()]: a one-sided formula such as
 #'   `~ id`, a column name, a vector with one element per row, or `FALSE`.
-#'   The default `NULL` treats responses as independent and warns.
+#'   The default `NULL` clusters by respondent when `data` comes from
+#'   [fs_responses()], [fs_assign()] or [fs_simulate_ratings()], and
+#'   otherwise treats responses as independent and warns.
 #' @param compute_me A logical value. If `TRUE` (the default), average
 #'   marginal effects on the probability scale are computed with the
 #'   \pkg{margins} package when it is installed.
 #' @param verbose A logical value. If `TRUE`, progress is reported through
 #'   [message()].
+#' @param random A one-sided formula such as `~ id` (or a column name) giving
+#'   the respondent identifier, to add a normally distributed random
+#'   intercept for each respondent, as described for [fs_betareg()]. Requires
+#'   the \pkg{lme4} package. Cannot be combined with `cluster`.
+#' @param price Optionally, the name of the price (cost) variable, stored with
+#'   the fit for [fs_mwtp()], [fs_ewtp()] and [predict()].
 #' @param ... Further arguments passed to [stats::glm()], such as `weights` or
-#'   `subset`.
+#'   `subset`, or to [lme4::glmer()] when `random` is given (for example
+#'   `nAGQ`, the number of quadrature points, 20 by default).
 #'
 #' @return An object of class `fs_logit`, a list with components:
 #'   \describe{
-#'     \item{`model`}{The fitted [stats::glm()] object.}
+#'     \item{`model`}{The fitted [stats::glm()] object, or the
+#'       [lme4::glmer()] object when `random` is given.}
 #'     \item{`vcov`}{The covariance matrix used for inference: cluster-robust
 #'       when `cluster` is given, otherwise model-based.}
 #'     \item{`cluster`}{A list describing the clustering, or `NULL`.}
+#'     \item{`random`}{With `random`, a list describing the random intercept,
+#'       as for [fs_betareg()]; such fits also carry `fixef` and
+#'       `vcov_full`.}
 #'     \item{`marginal_effects`}{The `margins` object, or `NULL`.}
 #'     \item{`gof`}{A named list of fit measures: `logLik`, `logLik_null`,
 #'       `AIC`, `BIC`, `lr_stat`, `lr_df`, `lr_p_value`,
 #'       `pseudo_r2_mcfadden`, `percent_correct` and `nobs`.}
+#'     \item{`price`}{The name of the price variable, or `NULL`.}
 #'     \item{`call`}{The matched call.}
 #'   }
 #'
@@ -42,7 +56,20 @@
 #' predicted correctly at a 0.5 threshold. Cluster-robust standard errors are
 #' computed as in [fs_betareg()].
 #'
+#' With `random`, the model is fitted by [lme4::glmer()] with adaptive
+#' Gauss-Hermite quadrature. With only a few yes/no answers per respondent
+#' this estimates the spread of the random intercept more accurately than the
+#' Laplace approximation. Standard errors are model-based and include the
+#' uncertainty of that spread, obtained from the numerical Hessian of the
+#' likelihood when \pkg{numDeriv} is installed. Predictions, expected
+#' willingness to pay and marginal effects average over the random intercept;
+#' see the section on random intercepts in [fs_betareg()].
+#'
 #' @references
+#' Bates, D., Maechler, M., Bolker, B. and Walker, S. (2015). Fitting linear
+#' mixed-effects models using lme4. *Journal of Statistical Software*, 67(1),
+#' 1--48. \doi{10.18637/jss.v067.i01}
+#'
 #' Tanaka, K. (2025). A unified framework for estimating willingness to pay
 #' using factorial survey experiments. SSRN Working Paper.
 #' \doi{10.2139/ssrn.5238343}
@@ -73,6 +100,8 @@ fs_logit <- function(formula,
                      cluster = NULL,
                      compute_me = TRUE,
                      verbose = FALSE,
+                     random = NULL,
+                     price = NULL,
                      ...) {
   cl <- match.call()
 
@@ -84,6 +113,7 @@ fs_logit <- function(formula,
   }
   check_flag(compute_me)
   check_flag(verbose)
+  check_price_arg(price, data)
 
   y_var <- all.vars(formula)[1L]
   if (!y_var %in% names(data)) {
@@ -107,7 +137,38 @@ fs_logit <- function(formula,
     stop("The response takes only one value.", call. = FALSE)
   }
 
-  cl_info <- resolve_cluster(cluster, data)
+  re_var <- resolve_random(random, data)
+  cl_info <- resolve_cluster(cluster, data, random = !is.null(re_var))
+  data <- plain_data_frame(data)
+
+  if (!is.null(re_var)) {
+    say(verbose, "Fitting the logit model with a random intercept for ",
+        re_var, " ...")
+    fit <- fit_logit_random(formula, data, re_var, ...)
+    out <- list(
+      model            = fit$model,
+      fixef            = lme4::fixef(fit$model),
+      vcov             = fit$vcov,
+      vcov_full        = fit$vcov_full,
+      cluster          = NULL,
+      random           = fit$random,
+      marginal_effects = NULL,
+      gof              = random_gof(fit$model),
+      price            = price,
+      call             = cl
+    )
+    class(out) <- "fs_logit"
+    if (compute_me) {
+      out$marginal_effects <- tryCatch(
+        ame_random(model_info(out), data),
+        error = function(e) {
+          warning("Marginal effects could not be computed: ",
+                  conditionMessage(e), call. = FALSE)
+          NULL
+        })
+    }
+    return(out)
+  }
 
   say(verbose, "Fitting the logit model ...")
   model <- stats::glm(formula, family = stats::binomial(link = "logit"),
@@ -151,6 +212,7 @@ fs_logit <- function(formula,
     cluster          = cluster_out,
     marginal_effects = me,
     gof              = logit_gof(model),
+    price            = price,
     call             = cl
   )
   class(out) <- "fs_logit"
@@ -212,9 +274,13 @@ print.fs_logit <- function(x, digits = 4, ...) {
   cat("Factorial survey logit model\n")
   cat("Call: ", deparse(x$call), "\n", sep = "")
   cat("Observations :", x$gof$nobs, "\n")
-  cat(se_label(x$cluster), "\n\n", sep = "")
+  cat(se_label(x$cluster, x$random), "\n\n", sep = "")
   cat("Coefficients:\n")
-  print(round(stats::coef(x$model), digits))
+  print(round(model_info(x)$beta, digits))
+  if (!is.null(x$random)) {
+    cat("\nRandom intercept SD (logit scale):", fmt(x$random$sd, digits),
+        "\n")
+  }
   cat("\nUse summary() for standard errors and fit statistics.\n")
   invisible(x)
 }
@@ -236,9 +302,10 @@ print.fs_logit <- function(x, digits = 4, ...) {
 #' summary(fs_logit(y ~ x, data = d, cluster = ~ id, compute_me = FALSE))
 summary.fs_logit <- function(object, ...) {
   out <- list(
-    coefficients     = coef_table(stats::coef(object$model), object$vcov),
+    coefficients     = coef_table(model_info(object)$beta, object$vcov),
     gof              = object$gof,
     cluster          = object$cluster,
+    random           = random_summary(object),
     marginal_effects = object$marginal_effects,
     call             = object$call
   )
@@ -264,25 +331,35 @@ summary.fs_logit <- function(object, ...) {
 print.summary.fs_logit <- function(x, digits = 4, ...) {
   cat("Factorial survey logit model\n")
   cat("Call: ", deparse(x$call), "\n", sep = "")
-  cat(se_label(x$cluster), "\n\n", sep = "")
+  cat(se_label(x$cluster, x$random), "\n\n", sep = "")
   stats::printCoefmat(x$coefficients, digits = digits)
+  if (!is.null(x$random)) {
+    print_random(x$random, digits)
+  }
 
   g <- x$gof
   cat("\nFit statistics\n")
   cat("  Log-likelihood            :", fmt(g$logLik, digits), "\n")
-  cat("  Log-likelihood (intercept):", fmt(g$logLik_null, digits), "\n")
+  if (is.null(x$random)) {
+    cat("  Log-likelihood (intercept):", fmt(g$logLik_null, digits), "\n")
+  }
   cat("  AIC                       :", fmt(g$AIC, digits), "\n")
   cat("  BIC                       :", fmt(g$BIC, digits), "\n")
-  cat("  LR test vs intercept      :", fmt(g$lr_stat, digits),
-      "on", g$lr_df, "df, p =", format.pval(g$lr_p_value, digits = 3), "\n")
-  cat("  Pseudo R2 (McFadden)      :", fmt(g$pseudo_r2_mcfadden, digits),
-      "\n")
-  cat("  Correctly predicted       :",
-      paste0(formatC(g$percent_correct, format = "f", digits = 1), "%"), "\n")
+  if (is.null(x$random)) {
+    cat("  LR test vs intercept      :", fmt(g$lr_stat, digits),
+        "on", g$lr_df, "df, p =", format.pval(g$lr_p_value, digits = 3),
+        "\n")
+    cat("  Pseudo R2 (McFadden)      :", fmt(g$pseudo_r2_mcfadden, digits),
+        "\n")
+    cat("  Correctly predicted       :",
+        paste0(formatC(g$percent_correct, format = "f", digits = 1), "%"),
+        "\n")
+  }
 
   if (!is.null(x$marginal_effects)) {
-    cat("\nAverage marginal effects, probability scale\n")
-    print(summary(x$marginal_effects))
+    cat("\nAverage marginal effects, probability scale",
+        if (!is.null(x$random)) "(averaged over the random intercept)", "\n")
+    print(me_table(x$marginal_effects))
   }
   invisible(x)
 }
@@ -312,7 +389,9 @@ NULL
 
 #' @rdname fs_logit-extractors
 #' @export
-coef.fs_logit <- function(object, ...) stats::coef(object$model, ...)
+coef.fs_logit <- function(object, ...) {
+  if (!is.null(object$random)) object$fixef else stats::coef(object$model, ...)
+}
 
 #' @rdname fs_logit-extractors
 #' @export

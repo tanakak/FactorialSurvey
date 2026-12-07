@@ -1,3 +1,85 @@
+# FactorialSurvey (development version)
+
+Everything written for 0.3.0 still runs unchanged: this version only adds
+arguments, functions and methods.
+
+## New features
+
+### Bringing responses in
+
+* `fs_responses()` turns a survey export with one row per respondent and one
+  column per rating into one row per rating, matched to the vignette that was
+  rated. It works from a schedule made by `fs_assign()` (columns in
+  presentation order) or from a design when the survey platform allocated
+  blocks and orders itself (`by = "vignette"`, as in a Qualtrics Loop & Merge
+  export). Character attributes become factors with the levels in design
+  order, so the reference category is the first level given to
+  `fs_defficient()`.
+
+* `fs_check_responses()` reports, for each respondent, the number of ratings
+  given and missing, their spread, straight-lining and, when completion times
+  are supplied, speeding. It flags; it does not remove anyone.
+
+### Predictions and reporting
+
+* `predict()` methods for `fs_betareg` and `fs_logit` fits give the expected
+  rating on the original scale (or the probability of a "yes") for any
+  combination of attribute levels, with delta-method confidence intervals
+  formed on the logit scale.
+
+* `tidy()` and `glance()` methods (for the generics used by 'broom' and
+  'modelsummary') return coefficients, fit statistics, MWTP and EWTP as plain
+  data frames. 'generics' is a suggested package.
+
+### Differences between respondents
+
+* `fs_mwtp()` gains `by`, which computes MWTP for each group of a respondent
+  characteristic from a model with attribute-by-characteristic interactions,
+  together with differences from the first group and their tests. Numeric
+  characteristics are compared at given values, `by = list(age = c(30, 50))`.
+  `fs_ewtp()` gains the same argument. `plot()` draws groups side by side with
+  different point shapes.
+
+* `fs_betareg()` and `fs_logit()` gain `random`, which adds a normally
+  distributed random intercept for each respondent. Ratings are fitted with
+  'glmmTMB' and yes/no answers with 'lme4' using adaptive Gauss-Hermite
+  quadrature (20 points by default), which estimates the spread of the
+  intercepts more accurately than the Laplace approximation when respondents
+  give few answers. Both are suggested packages. `predict()`, `fs_ewtp()` and
+  the average marginal effects average over the random intercept by
+  Gauss-Hermite quadrature and refer to the population of respondents
+  (`re = "conditional"` gives the respondent at the centre instead); their
+  intervals include the uncertainty of the random-intercept standard
+  deviation. MWTP needs no adjustment. Random slopes are not supported.
+
+### Expected willingness to pay
+
+* `fs_ewtp()` gains `upper`, which truncates the willingness-to-pay
+  distribution from above: at a given amount or, with `upper = "max"`, at the
+  highest price in the data. The default, `Inf`, keeps the mean truncated at
+  zero only (Hanemann 1989).
+
+* `fs_ewtp()` now reports `share_below` and `share_within`: the shares of the
+  untruncated EWTP that come from prices below the lowest price shown and
+  from prices within the range shown. They make visible how much of an EWTP
+  rests on extrapolation.
+
+### Less repetition
+
+* `fs_betareg()` and `fs_logit()` gain `price`. The name is stored with the
+  fit, so `fs_mwtp()`, `fs_ewtp()` and `predict()` no longer need it.
+
+* Data made by `fs_responses()`, `fs_assign()` and `fs_simulate_ratings()`, and
+  the `bento` data, record which column identifies respondents and the rating
+  scale. `fs_betareg()` and `fs_logit()` then cluster standard errors by
+  respondent when `cluster` is not given, and `fs_betareg()` uses the recorded
+  scale when `scale` is not given. Other data behave as before.
+
+## Minor changes
+
+* `fs_ewtp()` estimates gain the columns `share_below` and `share_within`,
+  and, with `by`, `group`; `fs_mwtp()` estimates gain `group` with `by`.
+
 # FactorialSurvey 0.3.0
 
 First release submitted to CRAN.

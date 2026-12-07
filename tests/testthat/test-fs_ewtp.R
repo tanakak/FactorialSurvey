@@ -160,5 +160,6 @@ test_that("print and as.data.frame methods work", {
   e <- fs_ewtp(fit, scen, price = "cost")
   expect_output(print(e), "Expected willingness to pay")
   expect_named(as.data.frame(e), c("scenario", "index", "ewtp", "std_error",
-                                   "conf_low", "conf_high"))
+                                   "conf_low", "conf_high", "share_below",
+                                   "share_within"))
 })

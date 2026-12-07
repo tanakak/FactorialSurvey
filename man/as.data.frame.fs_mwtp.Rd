@@ -16,8 +16,8 @@
 \item{...}{Ignored.}
 }
 \value{
-A data frame with columns \code{variable}, \code{mwtp}, \code{std_error},
-\code{conf_low} and \code{conf_high}.
+A data frame with columns \code{variable}, \code{group} (when computed with
+\code{by}), \code{mwtp}, \code{std_error}, \code{conf_low} and \code{conf_high}.
 }
 \description{
 Coerce marginal willingness to pay estimates to a data frame

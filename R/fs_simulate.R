@@ -160,6 +160,9 @@ fs_simulate_ratings <- function(design,
   }
 
   schedule[[name]] <- y
+  attr(schedule, "fs_id") <- "respondent"
+  attr(schedule, "fs_response") <- name
+  attr(schedule, "fs_scale") <- if (response == "rating") scale else NULL
   attr(schedule, "truth") <- list(
     coef = coef[colnames(X)], phi = phi, sd_respondent = sd_respondent,
     scale = scale, response = response

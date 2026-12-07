@@ -20,7 +20,8 @@ test_that("fs_betareg returns the documented structure", {
   expect_s3_class(fit, "fs_betareg")
   expect_named(fit, c("model", "vcov", "cluster", "marginal_effects",
                       "marginal_effects_rescaled",
-                      "gof", "scale", "transform", "rescale_factor", "call"))
+                      "gof", "scale", "transform", "rescale_factor", "price",
+                      "call"))
   expect_s3_class(fit$model, "betareg")
   expect_true(fit$transform)
   expect_equal(fit$scale, c(0, 10))

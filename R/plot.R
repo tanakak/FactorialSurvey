@@ -23,7 +23,8 @@
 #' @details
 #' Rows appear from top to bottom in the order of the estimates. A dashed
 #' vertical line marks zero. The plots use a single dark colour and no fill,
-#' so they reproduce in black and white.
+#' so they reproduce in black and white. Estimates computed with `by` are
+#' drawn side by side, with a different point shape for each group.
 #'
 #' @name fs_plot
 #' @examples
@@ -52,7 +53,8 @@ plot.fs_mwtp <- function(x, ...) {
   e <- x$estimates
   forest_plot(e$variable, e$mwtp, e$conf_low, e$conf_high,
               xlab = paste0("Marginal willingness to pay (units of ",
-                            x$price, ")"))
+                            x$price, ")"),
+              group = e$group)
 }
 
 #' @rdname fs_plot
@@ -61,7 +63,8 @@ plot.fs_ewtp <- function(x, ...) {
   e <- x$estimates
   forest_plot(e$scenario, e$ewtp, e$conf_low, e$conf_high,
               xlab = paste0("Expected willingness to pay (units of ",
-                            x$price, ")"))
+                            x$price, ")"),
+              group = e$group)
 }
 
 #' @rdname fs_plot
@@ -83,7 +86,7 @@ plot.fs_betareg <- function(x, type = c("auto", "ame", "coef"),
                        xlab = paste0("Average marginal effect (rating scale ",
                                      x$scale[1L], " to ", x$scale[2L], ")")))
   }
-  beta <- stats::coef(x$model, model = "mean")
+  beta <- model_info(x)$beta
   coef_plot(beta, stats::vcov(x), level)
 }
 
@@ -102,11 +105,11 @@ plot.fs_logit <- function(x, type = c("auto", "ame", "coef"),
            "`compute_me = TRUE` (requires the 'margins' package), or use ",
            "`type = \"coef\"`.", call. = FALSE)
     }
-    s <- summary(me)
+    s <- me_table(me)
     return(forest_plot(as.character(s$factor), s$AME, s$lower, s$upper,
                        xlab = "Average marginal effect (probability)"))
   }
-  coef_plot(stats::coef(x$model), stats::vcov(x), level)
+  coef_plot(model_info(x)$beta, stats::vcov(x), level)
 }
 
 
@@ -126,27 +129,59 @@ coef_plot <- function(beta, vc, level) {
 }
 
 #' Shared forest-plot builder
+#'
+#' With `group`, estimates for the same label are drawn side by side with a
+#' different point shape per group, so the plot still reads in black and
+#' white.
 #' @noRd
-forest_plot <- function(label, estimate, lower, upper, xlab) {
+forest_plot <- function(label, estimate, lower, upper, xlab, group = NULL) {
+  ink <- "#1F2328"
+  labels <- unique(label)
+  if (is.null(group)) {
+    group <- rep("", length(label))
+  }
+  groups <- unique(group)
+  n_g <- length(groups)
+  ## Top-to-bottom in the order given; groups stacked within a label.
+  base <- length(labels) - match(label, labels) + 1
+  offset <- if (n_g > 1L) {
+    (match(group, groups) - (n_g + 1) / 2) * (-0.6 / n_g)
+  } else {
+    0
+  }
   df <- data.frame(
-    label    = factor(label, levels = rev(unique(label))),
+    label    = factor(label, levels = rev(labels)),
+    y        = base + offset,
     estimate = estimate,
     lower    = lower,
-    upper    = upper
+    upper    = upper,
+    group    = factor(group, levels = groups)
   )
-  ink <- "#1F2328"
-  ggplot2::ggplot(df, ggplot2::aes(y = .data$label)) +
+  p <- ggplot2::ggplot(df, ggplot2::aes(y = .data$y)) +
     ggplot2::geom_vline(xintercept = 0, linetype = "dashed",
                         colour = "#8C959F", linewidth = 0.4) +
     ggplot2::geom_segment(
-      ggplot2::aes(x = .data$lower, xend = .data$upper,
-                   yend = .data$label),
+      ggplot2::aes(x = .data$lower, xend = .data$upper, yend = .data$y),
       colour = ink, linewidth = 0.6, na.rm = TRUE
     ) +
-    ggplot2::geom_point(ggplot2::aes(x = .data$estimate), colour = ink,
-                        size = 2.6) +
+    ggplot2::scale_y_continuous(breaks = rev(seq_along(labels)),
+                                labels = labels, minor_breaks = NULL) +
     ggplot2::labs(x = xlab, y = NULL) +
     theme_fs()
+  if (n_g > 1L) {
+    p <- p +
+      ggplot2::geom_point(ggplot2::aes(x = .data$estimate,
+                                       shape = .data$group),
+                          colour = ink, fill = "white", size = 2.6) +
+      ggplot2::scale_shape_manual(values = c(16, 21, 17, 24, 15, 22)[
+        seq_len(n_g)]) +
+      ggplot2::labs(shape = NULL) +
+      ggplot2::theme(legend.position = "bottom")
+  } else {
+    p <- p + ggplot2::geom_point(ggplot2::aes(x = .data$estimate),
+                                 colour = ink, size = 2.6)
+  }
+  p
 }
 
 #' @title A plain theme for factorial survey plots

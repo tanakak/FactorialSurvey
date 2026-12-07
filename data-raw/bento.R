@@ -30,4 +30,11 @@ bento <- bento[, c("respondent", "vignette", "main", "side", "info", "price",
                    "rating")]
 rownames(bento) <- NULL
 
+## Remember the respondent column, the rating scale and the response, so
+## that fs_betareg() clusters by respondent and uses the 0-10 scale without
+## being told (FactorialSurvey 0.4.0).
+attr(bento, "fs_id") <- "respondent"
+attr(bento, "fs_scale") <- c(0, 10)
+attr(bento, "fs_response") <- "rating"
+
 save(bento, file = "data/bento.rda", compress = "xz")

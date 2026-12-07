@@ -44,7 +44,8 @@ with the usual \code{+} syntax.
 \details{
 Rows appear from top to bottom in the order of the estimates. A dashed
 vertical line marks zero. The plots use a single dark colour and no fill,
-so they reproduce in black and white.
+so they reproduce in black and white. Estimates computed with \code{by} are
+drawn side by side, with a different point shape for each group.
 }
 \examples{
 set.seed(1)
